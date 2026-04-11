@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import Papa from "papaparse";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import nodemailer from "nodemailer";
-import { StudentRecord, AnalysisResult } from "@/types";
+import { StudentRecord, AnalysisResult, RiskLevel } from "@/types";
 import { normalizeAnalysisResult } from "@/lib/analysis";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
@@ -17,6 +17,7 @@ const REQUIRED_CSV_HEADERS = [
   "message",
   "teacher_note",
 ] as const;
+const ACTIVITY_TRENDS = ["up", "stable", "slightly_down", "down"] as const;
 
 function parseNumber(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) {
@@ -31,6 +32,67 @@ function parseNumber(value: unknown): number | null {
   return null;
 }
 
+function normalizeActivityTrend(value: unknown): StudentRecord["activity_trend"] | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return ACTIVITY_TRENDS.includes(normalized as StudentRecord["activity_trend"])
+    ? (normalized as StudentRecord["activity_trend"])
+    : null;
+}
+
+function shouldEscalateToHighRisk(student: StudentRecord) {
+  const combinedNotes = `${student.message} ${student.teacher_note || ""}`.toLowerCase();
+  const distressSignalPatterns = [
+    "overwhelmed",
+    "falling behind",
+    "too far behind",
+    "stuck",
+    "urgent",
+    "immediate",
+    "need help",
+    "can't keep up",
+    "cannot keep up",
+  ];
+  const hasDistressSignals = distressSignalPatterns.some((pattern) =>
+    combinedNotes.includes(pattern)
+  );
+
+  return (
+    student.missed_assignments >= 5 ||
+    student.quiz_average <= 60 ||
+    (student.activity_trend === "down" &&
+      (student.missed_assignments >= 3 || student.quiz_average < 70)) ||
+    (hasDistressSignals &&
+      (student.missed_assignments >= 2 ||
+        student.quiz_average < 75 ||
+        student.activity_trend === "down"))
+  );
+}
+
+function normalizeGeminiRiskLabel(value: unknown): RiskLevel {
+  const normalized = String(value ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/_/g, " ");
+
+  if (normalized.includes("HIGH")) return "high";
+  if (normalized.includes("MEDIUM")) return "medium";
+  if (normalized.includes("LOW")) return "low";
+  return "medium";
+}
+
+function normalizeFinalRisk(value: unknown): "LOW" | "MEDIUM" | "HIGH" {
+  const normalized = String(value ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/_/g, " ");
+
+  if (normalized.includes("HIGH")) return "HIGH";
+  if (normalized.includes("MEDIUM")) return "MEDIUM";
+  if (normalized.includes("LOW")) return "LOW";
+  return "MEDIUM";
+}
+
 function buildAnalysisPrompt(student: StudentRecord): string {
   return `You are an academic support assistant helping identify whether a student may need timely intervention in a specific subject.
 Analyze only the provided student data.
@@ -42,7 +104,7 @@ JSON FORMAT:
 {
   "overall_status": "",
   "subject": "",
-  "risk_level": "low | medium | high",
+  "risk_level": "LOW | MEDIUM | HIGH",
   "summary": "",
   "main_concerns": [],
   "strengths": [],
@@ -63,11 +125,14 @@ Student Message: ${student.message}
 Teacher Note: ${student.teacher_note || ""}
 
 Instructions:
-- Determine if the student is low, medium, or high risk for this subject.
+- Determine if the student is LOW, MEDIUM, or HIGH risk for this subject.
 - Use only the actual provided data.
+- Be decisive: classify as HIGH when the student has severe assignment gaps, very low quiz performance, a clearly downward trend, or strong distress language about falling behind.
+- In particular, strongly consider HIGH if missed_assignments >= 5, quiz_average <= 60, or activity_trend is down with clear academic struggle.
 - Mark should_send_email as true only when the student clearly appears high risk and may benefit from teacher outreach.
 - Include both concerns and strengths if present.
 - Keep the suggested teacher message warm, supportive, and practical.
+- Return risk_level using only one exact label: LOW, MEDIUM, or HIGH.
 - Return JSON only.`;
 }
 
@@ -76,16 +141,18 @@ async function sendInterventionEmail(
   analysis: AnalysisResult
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    const senderEmail = process.env.DEFAULT_TEACHER_EMAIL || process.env.EMAIL_USER;
+    const senderName = process.env.DEFAULT_TEACHER_NAME || "Teacher Support Team";
+
     if (
       !process.env.EMAIL_USER ||
       !process.env.EMAIL_PASS ||
-      !process.env.DEFAULT_TEACHER_NAME ||
-      !process.env.DEFAULT_TEACHER_EMAIL
+      !senderEmail
     ) {
       return {
         success: false,
         error:
-          "Analysis completed, but email sending is not configured. Add EMAIL_USER, EMAIL_PASS, DEFAULT_TEACHER_NAME, and DEFAULT_TEACHER_EMAIL to .env.local.",
+          "Analysis completed, but email sending is not configured. Add EMAIL_USER and EMAIL_PASS to .env.local. DEFAULT_TEACHER_NAME and DEFAULT_TEACHER_EMAIL are optional.",
       };
     }
 
@@ -110,14 +177,14 @@ ${analysis.summary}
 It may help to review any missed work, talk through any difficulties, and make a plan for the next steps. Please reply to this email or reach out during office hours so we can work on this together.
 
 Best regards,
-${process.env.DEFAULT_TEACHER_NAME || "Teacher Support Team"}
-${process.env.DEFAULT_TEACHER_EMAIL || ""}
+${senderName}
+${senderEmail}
     `.trim();
 
     await transporter.sendMail({
-      from: `"${process.env.DEFAULT_TEACHER_NAME}" <${process.env.DEFAULT_TEACHER_EMAIL}>`,
+      from: `"${senderName}" <${senderEmail}>`,
       to: student.student_email,
-      replyTo: process.env.DEFAULT_TEACHER_EMAIL,
+      replyTo: senderEmail,
       subject,
       text: emailBody,
     });
@@ -203,7 +270,7 @@ export async function POST(request: NextRequest) {
       const subject = String(row.subject || "").trim();
       const missedAssignments = parseNumber(row.missed_assignments);
       const quizAverage = parseNumber(row.quiz_average);
-      const activityTrend = String(row.activity_trend || "").trim();
+      const activityTrend = normalizeActivityTrend(row.activity_trend);
       const message = String(row.message || "").trim();
       const teacherNote = String(row.teacher_note || "").trim();
 
@@ -235,7 +302,7 @@ export async function POST(request: NextRequest) {
         return;
       }
 
-      if (!["up", "stable", "slightly_down", "down"].includes(activityTrend)) {
+      if (!activityTrend) {
         const reason =
           "Invalid activity_trend value. Use up, stable, slightly_down, or down.";
         console.warn(`Skipping CSV row ${rowNumber}: ${reason}`);
@@ -249,11 +316,12 @@ export async function POST(request: NextRequest) {
         subject: subject || "General Studies",
         missed_assignments: missedAssignments,
         quiz_average: quizAverage,
-        activity_trend: activityTrend as StudentRecord["activity_trend"],
+        activity_trend: activityTrend,
         message,
         teacher_note: teacherNote || undefined,
       };
 
+      console.log("Parsed CSV row:", { rowNumber, student });
       students.push(student);
     });
 
@@ -268,6 +336,8 @@ export async function POST(request: NextRequest) {
     const results: Array<{
       student: StudentRecord;
       analysis: AnalysisResult;
+      finalRisk: "LOW" | "MEDIUM" | "HIGH";
+      shortReason: string;
       emailSent?: boolean;
       emailError?: string;
     }> = [];
@@ -280,6 +350,10 @@ export async function POST(request: NextRequest) {
       try {
         const result = await model.generateContent(prompt);
         const text = result.response.text();
+        console.log("Gemini raw response:", {
+          student: student.name,
+          response: text,
+        });
         const clean = text.replace(/```json|```/g, "").trim();
 
         let analysis: AnalysisResult;
@@ -302,11 +376,44 @@ export async function POST(request: NextRequest) {
           }, student.subject || "General Studies");
         }
 
+        const geminiRisk = normalizeGeminiRiskLabel(analysis.risk_level);
+        const severeHighRiskOverride = shouldEscalateToHighRisk(student);
+        const finalRisk = normalizeFinalRisk(
+          (severeHighRiskOverride ? "HIGH" : geminiRisk).toUpperCase()
+        );
+        const finalRiskLevel: RiskLevel =
+          finalRisk === "HIGH"
+            ? "high"
+            : finalRisk === "LOW"
+              ? "low"
+              : "medium";
+
+        analysis = {
+          ...analysis,
+          risk_level: finalRiskLevel,
+          should_send_email: finalRisk === "HIGH",
+          summary: analysis.summary || "Gemini returned an incomplete summary.",
+          overall_status:
+            analysis.overall_status ||
+            `${finalRisk.charAt(0)}${finalRisk.slice(1).toLowerCase()} Risk`,
+        };
+
         // Send email if high risk
         let emailSent = false;
         let emailError: string | undefined;
+        const shouldAttemptEmail = finalRisk === "HIGH" && Boolean(student.student_email);
+        console.log("Normalized final risk:", {
+          student: student.name,
+          geminiRisk,
+          severeHighRiskOverride,
+          finalRisk,
+        });
+        console.log("Email attempted:", {
+          student: student.name,
+          attempted: shouldAttemptEmail,
+        });
 
-        if ((analysis.risk_level === "high" || analysis.should_send_email) && student.student_email) {
+        if (shouldAttemptEmail) {
           const emailResult = await sendInterventionEmail(student, analysis);
           emailSent = emailResult.success;
           emailError = emailResult.error;
@@ -315,6 +422,8 @@ export async function POST(request: NextRequest) {
         results.push({
           student,
           analysis,
+          finalRisk,
+          shortReason: analysis.summary || "Gemini completed the analysis.",
           emailSent,
           emailError,
         });
@@ -334,6 +443,8 @@ export async function POST(request: NextRequest) {
             suggested_teacher_message: "Please reach out if you need support.",
             should_send_email: false,
           }, student.subject || "General Studies"),
+          finalRisk: "MEDIUM",
+          shortReason: "Gemini analysis failed for this row, so it was marked for manual review.",
         });
       }
 
@@ -347,7 +458,7 @@ export async function POST(request: NextRequest) {
     const summary = {
       totalRows: rows.length,
       validRows: students.length,
-      highRiskStudents: results.filter(r => r.analysis.risk_level === "high").length,
+      highRiskCount: results.filter(r => r.finalRisk === "HIGH").length,
       mediumRisk: results.filter(r => r.analysis.risk_level === "medium").length,
       lowRisk: results.filter(r => r.analysis.risk_level === "low").length,
       emailsSent: results.filter(r => r.emailSent).length,

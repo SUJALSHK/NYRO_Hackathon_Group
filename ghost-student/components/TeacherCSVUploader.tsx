@@ -5,7 +5,7 @@ import { StudentRecord, AnalysisResult } from "@/types";
 interface CSVUploadResult {
   totalRows: number;
   validRows: number;
-  highRiskStudents: number;
+  highRiskCount: number;
   mediumRisk: number;
   lowRisk: number;
   emailsSent: number;
@@ -18,6 +18,8 @@ interface CSVUploadResult {
   results: Array<{
     student: StudentRecord;
     analysis: AnalysisResult;
+    finalRisk: "LOW" | "MEDIUM" | "HIGH";
+    shortReason: string;
     emailSent?: boolean;
     emailError?: string;
   }>;
@@ -121,7 +123,7 @@ export default function TeacherCSVUploader({ onResults }: Props) {
               <div className="font-mono text-xs text-slate-500">Valid Rows</div>
             </div>
             <div className="text-center">
-              <div className="font-display font-700 text-2xl text-risk-high">{results.highRiskStudents}</div>
+              <div className="font-display font-700 text-2xl text-risk-high">{results.highRiskCount}</div>
               <div className="font-mono text-xs text-slate-500">High Risk</div>
             </div>
             <div className="text-center">
@@ -168,14 +170,14 @@ export default function TeacherCSVUploader({ onResults }: Props) {
                   <div className="flex items-start justify-between mb-2">
                     <div>
                       <div className="font-display font-600 text-sm text-black">{item.student.name}</div>
-                      <div className="font-mono text-xs text-slate-600">{item.student.subject} • {item.analysis.risk_level.toUpperCase()}</div>
+                      <div className="font-mono text-xs text-slate-600">{item.student.subject} • {item.finalRisk}</div>
                     </div>
                     <div className="flex items-center gap-2">
                       {item.emailSent && <span className="text-xs bg-accent/20 text-accent px-2 py-1 rounded">📧 Sent</span>}
                       {item.emailError && <span className="text-xs bg-risk-high/20 text-risk-high px-2 py-1 rounded">❌ Failed</span>}
                     </div>
                   </div>
-                  <div className="text-sm text-slate-700">{item.analysis.summary}</div>
+                  <div className="text-sm text-slate-700">{item.shortReason}</div>
                   {item.emailError && (
                     <div className="text-xs text-risk-high mt-1">
                       Email notice: {item.emailError}
