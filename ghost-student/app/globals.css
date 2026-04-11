@@ -1,13 +1,13 @@
-@import url("https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&family=Source+Serif+4:ital,opsz,wght@0,8..60,300;0,8..60,400;0,8..60,600;1,8..60,300&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap");
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  --font-display: "Syne", sans-serif;
-  --font-body: "Source Serif 4", serif;
-  --font-mono: "IBM Plex Mono", monospace;
+  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Roboto Mono", "SF Mono", Monaco, "Cascadia Code", monospace;
 }
 
 * {
@@ -15,9 +15,12 @@
 }
 
 body {
-  background-color: #f5f3ee;
-  color: #0f1117;
+  background-color: #49306e;
+  color: #ffffff;
   font-family: var(--font-body);
+  font-size: 18px;
+  line-height: 1.7;
+  font-weight: 400;
 }
 
 /* Subtle paper texture overlay */

@@ -132,7 +132,7 @@ function buildEmailHTML(
                 <tr>
                   <td style="padding:16px 20px;">
                     <p style="margin:0 0 6px;font-size:12px;font-family:'Courier New',monospace;color:#999;text-transform:uppercase;letter-spacing:1px;">Why this flag was raised</p>
-                    <p style="margin:0;font-size:14px;color:#444;line-height:1.7;">${analysis.reason}</p>
+                    <p style="margin:0;font-size:14px;color:#444;line-height:1.7;">${analysis.summary}</p>
                   </td>
                 </tr>
               </table>
@@ -236,7 +236,7 @@ YOUR ENGAGEMENT SUMMARY
 - Your message: "${student.message}"
 
 WHY THIS WAS FLAGGED
-${analysis.reason}
+${analysis.summary}
 
 WHAT TO DO
 Please book an appointment with ${professorName} at ${professorEmail} as soon as possible.

@@ -25,6 +25,7 @@ export default function CSVUploader({ onLoad }: Props) {
           .map((r) => ({
             name: String(r.name || "").trim(),
             student_email: String(r.student_email || "").trim(),
+            subject: r.subject ? String(r.subject).trim() : undefined,
             missed_assignments: Number(r.missed_assignments) || 0,
             quiz_average: Number(r.quiz_average) || 0,
             activity_trend: (r.activity_trend?.trim() || "stable") as StudentRecord["activity_trend"],
@@ -61,7 +62,7 @@ export default function CSVUploader({ onLoad }: Props) {
           Click to upload CSV
         </span>
         <span className="font-mono text-xs text-ink/30">
-          name, student_email, missed_assignments, quiz_average, activity_trend, message,
+          name, student_email, subject, missed_assignments, quiz_average, activity_trend, message,
           teacher_note
         </span>
       </button>

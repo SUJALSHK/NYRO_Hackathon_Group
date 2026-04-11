@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { StudentRecord, AnalysisResult } from "@/types";
+import { normalizeAnalysisResult } from "@/lib/analysis";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 export async function POST(request: NextRequest) {
   try {
@@ -15,8 +17,12 @@ export async function POST(request: NextRequest) {
 
     const { student, analysis }: { student: StudentRecord; analysis: AnalysisResult } =
       await request.json();
+    const normalizedAnalysis = normalizeAnalysisResult(
+      analysis,
+      student.subject || "General Studies"
+    );
 
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+    const model = genAI.getGenerativeModel({ model: GEMINI_MODEL });
 
     const prompt = `You are a compassionate teacher assistant.
 
@@ -24,9 +30,9 @@ Write a short, warm, supportive message that a teacher could send directly to a 
 
 Student context:
 - Name: ${student.name}
-- Risk level: ${analysis.risk_level}
-- Reason for concern: ${analysis.reason}
-- Suggested action: ${analysis.teacher_action}
+- Risk level: ${normalizedAnalysis.risk_level}
+- Main concerns: ${normalizedAnalysis.main_concerns.join(", ")}
+- Recommended actions: ${normalizedAnalysis.recommended_teacher_actions.join(", ")}
 - Student said: "${student.message}"
 
 Rules:
