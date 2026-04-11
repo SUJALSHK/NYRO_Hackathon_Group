@@ -7,6 +7,7 @@ export interface StudentRecord {
   activity_trend: "up" | "stable" | "slightly_down" | "down";
   message: string;
   teacher_note?: string;
+  submittedAt?: string;
 }
 
 export type RiskLevel = "low" | "medium" | "high";

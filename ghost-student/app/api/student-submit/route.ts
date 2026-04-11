@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { StudentRecord } from "@/types";
-
-// In-memory storage for demo purposes (in production, use a database)
-let studentSubmissions: StudentRecord[] = [];
+import {
+  addStudentSubmission,
+  getStudentSubmissions,
+  StoredStudentSubmission,
+} from "@/lib/student-submissions";
 
 export async function POST(request: NextRequest) {
   try {
@@ -25,7 +27,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const studentRecord: StudentRecord = {
+    const studentRecord: StoredStudentSubmission = {
       name: data.name.trim(),
       student_email: data.email.trim(),
       subject: data.subject?.trim() || "",
@@ -34,20 +36,17 @@ export async function POST(request: NextRequest) {
       activity_trend: data.activityTrend || "stable",
       message: data.message.trim(),
       teacher_note: "", // Teachers can add notes later
+      submittedAt: new Date().toISOString(),
     };
 
-    // Add timestamp for tracking
-    (studentRecord as any).submittedAt = new Date().toISOString();
-
     // Store the submission
-    studentSubmissions.push(studentRecord);
+    const submissionId = await addStudentSubmission(studentRecord);
 
     return NextResponse.json({
       success: true,
       message: "Your information has been submitted successfully! Your teacher will review it soon.",
-      submissionId: studentSubmissions.length - 1
+      submissionId,
     });
-
   } catch (error) {
     console.error("Student submission error:", error);
     return NextResponse.json(
@@ -58,6 +57,11 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET() {
-  // Return all submissions for teachers to analyze
-  return NextResponse.json(studentSubmissions);
+  const submissions = await getStudentSubmissions();
+
+  return NextResponse.json(submissions, {
+    headers: {
+      "Cache-Control": "no-store, max-age=0",
+    },
+  });
 }

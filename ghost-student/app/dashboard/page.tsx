@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { StudentRecord, StudentAnalysis, AnalysisResult } from "@/types";
+import { StudentRecord, AnalysisResult } from "@/types";
 import { normalizeAnalysisResult } from "@/lib/analysis";
 import StudentCard from "@/components/StudentCard";
 import TeacherCSVUploader from "@/components/TeacherCSVUploader";
@@ -45,7 +45,9 @@ export default function DashboardPage() {
   async function loadStudentSubmissions() {
     try {
       setLoading(true);
-      const res = await fetch("/api/student-submit");
+      const res = await fetch("/api/student-submit", {
+        cache: "no-store",
+      });
       const submissions = await res.json();
 
       if (res.ok) {
