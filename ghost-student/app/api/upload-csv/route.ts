@@ -7,6 +7,29 @@ import { normalizeAnalysisResult } from "@/lib/analysis";
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const REQUIRED_CSV_HEADERS = [
+  "name",
+  "student_email",
+  "subject",
+  "missed_assignments",
+  "quiz_average",
+  "activity_trend",
+  "message",
+  "teacher_note",
+] as const;
+
+function parseNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  return null;
+}
 
 function buildAnalysisPrompt(student: StudentRecord): string {
   return `You are an academic support assistant helping identify whether a student may need timely intervention in a specific subject.
@@ -53,6 +76,19 @@ async function sendInterventionEmail(
   analysis: AnalysisResult
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    if (
+      !process.env.EMAIL_USER ||
+      !process.env.EMAIL_PASS ||
+      !process.env.DEFAULT_TEACHER_NAME ||
+      !process.env.DEFAULT_TEACHER_EMAIL
+    ) {
+      return {
+        success: false,
+        error:
+          "Analysis completed, but email sending is not configured. Add EMAIL_USER, EMAIL_PASS, DEFAULT_TEACHER_NAME, and DEFAULT_TEACHER_EMAIL to .env.local.",
+      };
+    }
+
     const transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST || "smtp.gmail.com",
       port: parseInt(process.env.SMTP_PORT || "587"),
@@ -79,9 +115,9 @@ ${process.env.DEFAULT_TEACHER_EMAIL || ""}
     `.trim();
 
     await transporter.sendMail({
-      from: process.env.EMAIL_USER,
+      from: `"${process.env.DEFAULT_TEACHER_NAME}" <${process.env.DEFAULT_TEACHER_EMAIL}>`,
       to: student.student_email,
-      cc: process.env.DEFAULT_TEACHER_EMAIL,
+      replyTo: process.env.DEFAULT_TEACHER_EMAIL,
       subject,
       text: emailBody,
     });
@@ -89,9 +125,17 @@ ${process.env.DEFAULT_TEACHER_EMAIL || ""}
     return { success: true };
   } catch (error) {
     console.error("Email send error:", error);
+    const rawMessage =
+      error instanceof Error ? error.message : "Unknown email error";
+    const friendlyMessage =
+      rawMessage.includes("Username and Password not accepted") ||
+      rawMessage.includes("Invalid login")
+        ? "Analysis completed, but the email could not be sent because the teacher email account is not configured correctly yet."
+        : "Analysis completed, but the intervention email could not be sent right now.";
+
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Unknown email error"
+      error: friendlyMessage,
     };
   }
 }
@@ -129,27 +173,85 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const actualHeaders = parseResult.meta.fields ?? [];
+    const headersMatch =
+      actualHeaders.length === REQUIRED_CSV_HEADERS.length &&
+      REQUIRED_CSV_HEADERS.every((header, index) => actualHeaders[index] === header);
+
+    if (!headersMatch) {
+      return NextResponse.json(
+        {
+          error:
+            "Invalid CSV headers. Expected exactly: name, student_email, subject, missed_assignments, quiz_average, activity_trend, message, teacher_note",
+          expectedHeaders: REQUIRED_CSV_HEADERS,
+          receivedHeaders: actualHeaders,
+        },
+        { status: 400 }
+      );
+    }
+
     const rows = parseResult.data as any[];
     const students: StudentRecord[] = [];
-    const invalidRows: number[] = [];
+    const skippedRows: Array<{ rowNumber: number; reason: string }> = [];
 
-    // Validate and normalize rows
+    // Sample CSV row for testing:
+    // Mia Johnson,mia.johnson@example.edu,English 10,5,58,down,"I'm overwhelmed and falling behind.",Needs prioritized follow-up
     rows.forEach((row, index) => {
-      if (!row.name || !row.student_email) {
-        invalidRows.push(index + 2); // +2 for header + 1-based
+      const rowNumber = index + 2;
+      const name = String(row.name || "").trim();
+      const studentEmail = String(row.student_email || "").trim();
+      const subject = String(row.subject || "").trim();
+      const missedAssignments = parseNumber(row.missed_assignments);
+      const quizAverage = parseNumber(row.quiz_average);
+      const activityTrend = String(row.activity_trend || "").trim();
+      const message = String(row.message || "").trim();
+      const teacherNote = String(row.teacher_note || "").trim();
+
+      if (!name) {
+        const reason = "Missing student name.";
+        console.warn(`Skipping CSV row ${rowNumber}: ${reason}`);
+        skippedRows.push({ rowNumber, reason });
         return;
       }
 
-      // Normalize field names (handle variations)
+      if (!studentEmail) {
+        const reason = "Missing student email.";
+        console.warn(`Skipping CSV row ${rowNumber}: ${reason}`);
+        skippedRows.push({ rowNumber, reason });
+        return;
+      }
+
+      if (missedAssignments === null) {
+        const reason = "Invalid missed_assignments value.";
+        console.warn(`Skipping CSV row ${rowNumber}: ${reason}`);
+        skippedRows.push({ rowNumber, reason });
+        return;
+      }
+
+      if (quizAverage === null) {
+        const reason = "Invalid quiz_average value.";
+        console.warn(`Skipping CSV row ${rowNumber}: ${reason}`);
+        skippedRows.push({ rowNumber, reason });
+        return;
+      }
+
+      if (!["up", "stable", "slightly_down", "down"].includes(activityTrend)) {
+        const reason =
+          "Invalid activity_trend value. Use up, stable, slightly_down, or down.";
+        console.warn(`Skipping CSV row ${rowNumber}: ${reason}`);
+        skippedRows.push({ rowNumber, reason });
+        return;
+      }
+
       const student: StudentRecord = {
-        name: String(row.name || "").trim(),
-        student_email: String(row.student_email || "").trim(),
-        subject: String(row.subject || row.Subject || "General Studies").trim(),
-        missed_assignments: Number(row.missed_assignments || row.missedAssignments || row.MissedAssignments || 0),
-        quiz_average: Number(row.quiz_average || row.quizAverage || row.QuizAverage || 0),
-        activity_trend: (row.activity_trend || row.activityTrend || row.ActivityTrend || "stable") as StudentRecord["activity_trend"],
-        message: String(row.message || row.Message || "").trim(),
-        teacher_note: row.teacher_note || row.teacherNote || row.TeacherNote ? String(row.teacher_note || row.teacherNote || row.TeacherNote).trim() : undefined,
+        name,
+        student_email: studentEmail,
+        subject: subject || "General Studies",
+        missed_assignments: missedAssignments,
+        quiz_average: quizAverage,
+        activity_trend: activityTrend as StudentRecord["activity_trend"],
+        message,
+        teacher_note: teacherNote || undefined,
       };
 
       students.push(student);
@@ -243,13 +345,15 @@ export async function POST(request: NextRequest) {
 
     // Summary statistics
     const summary = {
-      totalProcessed: students.length,
-      highRisk: results.filter(r => r.analysis.risk_level === "high").length,
+      totalRows: rows.length,
+      validRows: students.length,
+      highRiskStudents: results.filter(r => r.analysis.risk_level === "high").length,
       mediumRisk: results.filter(r => r.analysis.risk_level === "medium").length,
       lowRisk: results.filter(r => r.analysis.risk_level === "low").length,
       emailsSent: results.filter(r => r.emailSent).length,
       emailsFailed: results.filter(r => r.emailError).length,
-      invalidRows: invalidRows.length,
+      rowsSkipped: skippedRows.length,
+      skippedRowDetails: skippedRows,
       results,
     };
 

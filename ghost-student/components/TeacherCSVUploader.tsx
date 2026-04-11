@@ -3,13 +3,18 @@ import { useState, useRef } from "react";
 import { StudentRecord, AnalysisResult } from "@/types";
 
 interface CSVUploadResult {
-  totalProcessed: number;
-  highRisk: number;
+  totalRows: number;
+  validRows: number;
+  highRiskStudents: number;
   mediumRisk: number;
   lowRisk: number;
   emailsSent: number;
   emailsFailed: number;
-  invalidRows: number;
+  rowsSkipped: number;
+  skippedRowDetails?: Array<{
+    rowNumber: number;
+    reason: string;
+  }>;
   results: Array<{
     student: StudentRecord;
     analysis: AnalysisResult;
@@ -80,10 +85,10 @@ export default function TeacherCSVUploader({ onResults }: Props) {
             {uploading ? "Processing CSV..." : "Upload Student CSV for Analysis"}
           </span>
           <span className="font-mono text-xs text-slate-500 text-center px-4">
-            CSV should include: name, student_email, subject, missed_assignments, quiz_average, activity_trend, message, teacher_note
+            CSV headers must be exactly: name, student_email, subject, missed_assignments, quiz_average, activity_trend, message, teacher_note
           </span>
           <span className="font-mono text-xs text-accent">
-            High-risk students will receive automatic intervention emails
+            Teacher email settings come from environment variables, not the CSV file
           </span>
         </button>
         <input
@@ -108,22 +113,51 @@ export default function TeacherCSVUploader({ onResults }: Props) {
           {/* Summary Stats */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="text-center">
-              <div className="font-display font-700 text-2xl text-black">{results.totalProcessed}</div>
-              <div className="font-mono text-xs text-slate-500">Total Processed</div>
+              <div className="font-display font-700 text-2xl text-black">{results.totalRows}</div>
+              <div className="font-mono text-xs text-slate-500">Total Rows</div>
             </div>
             <div className="text-center">
-              <div className="font-display font-700 text-2xl text-risk-high">{results.highRisk}</div>
+              <div className="font-display font-700 text-2xl text-accent">{results.validRows}</div>
+              <div className="font-mono text-xs text-slate-500">Valid Rows</div>
+            </div>
+            <div className="text-center">
+              <div className="font-display font-700 text-2xl text-risk-high">{results.highRiskStudents}</div>
               <div className="font-mono text-xs text-slate-500">High Risk</div>
             </div>
+            <div className="text-center">
+              <div className="font-display font-700 text-2xl text-risk-medium">{results.rowsSkipped}</div>
+              <div className="font-mono text-xs text-slate-500">Rows Skipped</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
             <div className="text-center">
               <div className="font-display font-700 text-2xl text-accent">{results.emailsSent}</div>
               <div className="font-mono text-xs text-slate-500">Emails Sent</div>
             </div>
             <div className="text-center">
-              <div className="font-display font-700 text-2xl text-risk-medium">{results.invalidRows}</div>
-              <div className="font-mono text-xs text-slate-500">Invalid Rows</div>
+              <div className="font-display font-700 text-2xl text-risk-high">{results.emailsFailed}</div>
+              <div className="font-mono text-xs text-slate-500">Emails Failed</div>
             </div>
           </div>
+
+          {results.skippedRowDetails && results.skippedRowDetails.length > 0 && (
+            <div className="rounded-xl border border-risk-medium/30 bg-risk-medium/10 px-4 py-3">
+              <div className="font-display font-600 text-sm text-slate-800 mb-2">
+                Skipped Rows
+              </div>
+              <div className="space-y-1">
+                {results.skippedRowDetails.map((item) => (
+                  <div
+                    key={`${item.rowNumber}-${item.reason}`}
+                    className="font-mono text-xs text-slate-700"
+                  >
+                    Row {item.rowNumber}: {item.reason}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Results Table */}
           <div className="space-y-2">
@@ -143,7 +177,9 @@ export default function TeacherCSVUploader({ onResults }: Props) {
                   </div>
                   <div className="text-sm text-slate-700">{item.analysis.summary}</div>
                   {item.emailError && (
-                    <div className="text-xs text-risk-high mt-1">Email error: {item.emailError}</div>
+                    <div className="text-xs text-risk-high mt-1">
+                      Email notice: {item.emailError}
+                    </div>
                   )}
                 </div>
               ))}
